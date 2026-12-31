@@ -52,6 +52,20 @@ class MainActivity : Activity() {
         }
         root.addView(button)
         root.addView(option("Limpiar ruido con IA") { recorder.denoise = it })
+        val strength = TextView(this).apply { text = "Intensidad de limpieza: 60 %" }
+        root.addView(strength)
+        root.addView(SeekBar(this).apply {
+            max = 100
+            progress = 60
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    recorder.amount = value / 100f
+                    strength.text = "Intensidad de limpieza: $value %"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) {}
+                override fun onStopTrackingTouch(bar: SeekBar) {}
+            })
+        })
         root.addView(option("Subir voz baja") { recorder.boost = it })
         root.addView(option("Sonido de estudio") { recorder.studio = it })
         root.addView(TextView(this).apply {

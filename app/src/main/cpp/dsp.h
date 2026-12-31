@@ -8,4 +8,4 @@ typedef struct Dsp Dsp;
 Dsp *dsp_create(void);
 void dsp_destroy(Dsp *d);
 /* Procesa FRAME muestras. Devuelve el pico de salida (0..1). */
-float dsp_process(Dsp *d, int16_t *pcm, int denoise, int boost, int studio);
+float dsp_process(Dsp *d, int16_t *pcm, float amount, int boost, int studio);

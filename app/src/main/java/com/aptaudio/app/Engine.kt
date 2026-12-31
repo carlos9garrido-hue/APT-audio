@@ -6,7 +6,7 @@ object Engine {
 
     external fun create(): Long
     external fun encode(
-        handle: Long, pcm: ShortArray, denoise: Boolean, boost: Boolean,
+        handle: Long, pcm: ShortArray, amount: Float, boost: Boolean,
         studio: Boolean, out: ByteArray, level: FloatArray
     ): Int
     external fun flush(handle: Long, out: ByteArray): Int

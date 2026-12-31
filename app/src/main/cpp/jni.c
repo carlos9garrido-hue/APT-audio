@@ -26,13 +26,13 @@ JNI(jlong, create)(JNIEnv *env, jobject self) {
 
 /* Limpia el bloque y lo codifica. Devuelve los bytes MP3 escritos en out. */
 JNI(jint, encode)(JNIEnv *env, jobject self, jlong handle, jshortArray pcm,
-                  jboolean denoise, jboolean boost, jboolean studio,
+                  jfloat amount, jboolean boost, jboolean studio,
                   jbyteArray out, jfloatArray level) {
     Engine *e = (Engine *)(intptr_t)handle;
     int16_t frame[FRAME];
     unsigned char mp3[OUT_SIZE];
     (*env)->GetShortArrayRegion(env, pcm, 0, FRAME, frame);
-    float top = dsp_process(e->dsp, frame, denoise, boost, studio);
+    float top = dsp_process(e->dsp, frame, amount, boost, studio);
     (*env)->SetFloatArrayRegion(env, level, 0, 1, &top);
     int n = lame_encode_buffer(e->mp3, frame, frame, FRAME, mp3, OUT_SIZE);
     if (n > 0) (*env)->SetByteArrayRegion(env, out, 0, n, (jbyte *)mp3);

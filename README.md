@@ -3,7 +3,7 @@
 Grabadora para Android (10 o superior) que guarda en MP3 y mejora la voz en el propio teléfono, sin internet.
 
 - **Limpiar ruido con IA:** RNNoise.
-- **Subir voz baja:** ganancia automática (hasta +24 dB) con limitador.
+- **Subir voz baja:** ganancia automática (hasta +18 dB) con limitador.
 - **Sonido de estudio:** filtro de graves y ecualizador para voz.
 
 ## Instalar

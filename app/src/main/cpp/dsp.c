@@ -5,7 +5,7 @@
 
 #define RATE 48000.0f
 #define TARGET_RMS 0.125f   /* -18 dBFS */
-#define MAX_GAIN 16.0f      /* +24 dB */
+#define MAX_GAIN 8.0f       /* +18 dB */
 #define CEILING 0.89f       /* -1 dBFS */
 
 typedef struct { float b0, b1, b2, a1, a2, z1, z2; } Biquad;
@@ -13,6 +13,7 @@ typedef struct { float b0, b1, b2, a1, a2, z1, z2; } Biquad;
 struct Dsp {
     DenoiseState *rn;
     Biquad highpass, warmth, presence, air;
+    float dry[FRAME]; /* bloque anterior: RNNoise entrega con 10 ms de retraso */
     float gain;     /* ganancia automática */
     float limiter;  /* reducción actual del limitador */
 };
@@ -52,9 +53,9 @@ Dsp *dsp_create(void) {
     Dsp *d = calloc(1, sizeof(Dsp));
     d->rn = rnnoise_create(NULL);
     d->highpass = highpass(80);
-    d->warmth = peak(180, 2.0f, 0.9f);
-    d->presence = peak(3500, 3.0f, 0.9f);
-    d->air = highshelf(9000, 2.5f);
+    d->warmth = peak(180, 1.5f, 0.9f);
+    d->presence = peak(3500, 1.0f, 0.9f);
+    d->air = highshelf(9000, 1.0f);
     d->gain = 1;
     d->limiter = 1;
     return d;
@@ -65,7 +66,7 @@ void dsp_destroy(Dsp *d) {
     free(d);
 }
 
-float dsp_process(Dsp *d, int16_t *pcm, int denoise, int boost, int studio) {
+float dsp_process(Dsp *d, int16_t *pcm, float amount, int boost, int studio) {
     float in[FRAME], clean[FRAME];
     for (int i = 0; i < FRAME; i++) in[i] = run(&d->highpass, pcm[i]);
 
@@ -73,9 +74,11 @@ float dsp_process(Dsp *d, int16_t *pcm, int denoise, int boost, int studio) {
     float voice = rnnoise_process_frame(d->rn, clean, in);
 
     float energy = 0;
-    float *x = denoise ? clean : in;
+    float x[FRAME];
     for (int i = 0; i < FRAME; i++) {
-        float s = x[i] / 32768.0f;
+        /* mezcla la voz original con la limpia para evitar el tono metálico */
+        float s = (d->dry[i] + (clean[i] - d->dry[i]) * amount) / 32768.0f;
+        d->dry[i] = in[i];
         if (studio) s = run(&d->air, run(&d->presence, run(&d->warmth, s)));
         x[i] = s;
         energy += s * s;

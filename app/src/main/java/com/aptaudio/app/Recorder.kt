@@ -22,6 +22,7 @@ class Recorder(
     private val onFinished: (String?) -> Unit
 ) {
     @Volatile var denoise = true
+    @Volatile var amount = 0.6f
     @Volatile var boost = true
     @Volatile var studio = true
     @Volatile private var running = false
@@ -80,7 +81,7 @@ class Recorder(
                         check(n > 0) { "Se interrumpió el micrófono" }
                         got += n
                     }
-                    val bytes = Engine.encode(handle, pcm, denoise, boost, studio, out, level)
+                    val bytes = Engine.encode(handle, pcm, if (denoise) amount else 0f, boost, studio, out, level)
                     check(bytes >= 0) { "Falló la codificación MP3" }
                     file.write(out, 0, bytes)
                     if (++count % 5 == 0) onLevel(level[0])
