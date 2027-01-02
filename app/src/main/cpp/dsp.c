@@ -106,11 +106,11 @@ float dsp_process(Dsp *d, int16_t *pcm, float amount, int boost, int studio) {
     for (int i = 0; i < FRAME; i++) {
         float s = x[i] * (start + (d->gain - start) * i / FRAME);
         if (studio) {
-            /* compresor suave 2.5:1 sobre -20 dBFS, con 2 dB de compensación */
+            /* compresor suave 2:1 sobre -14 dBFS, con 3 dB de compensación */
             float a = fabsf(s);
             d->env += (a - d->env) * (a > d->env ? 0.004f : 0.00015f);
-            if (d->env > 0.1f) s *= powf(d->env / 0.1f, -0.6f);
-            s *= 1.26f;
+            if (d->env > 0.2f) s *= powf(d->env / 0.2f, -0.5f);
+            s *= 1.41f;
         }
         /* limitador: baja al instante y se recupera poco a poco */
         d->limiter += (1 - d->limiter) * 0.0002f;
