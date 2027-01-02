@@ -1,0 +1,44 @@
+name: Prueba IA
+on:
+  push:
+    branches: ["prueba/ia"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          app="$PWD/app/src/main/cpp"
+          git clone --depth 1 --branch v0.5.6 https://github.com/Rikorose/DeepFilterNet "$RUNNER_TEMP/dfn"
+          cd "$RUNNER_TEMP/dfn"
+          rustup toolchain install 1.78.0 --profile minimal
+          sed -i 's/^name = "df"$/name = "df"\ncrate-type = ["cdylib"]/' libDF/Cargo.toml
+          sed -i 's/^capi = .*/capi = ["tract", "dep:ndarray"]/' libDF/Cargo.toml
+          RUSTUP_TOOLCHAIN=1.78.0 cargo build --release -p deep_filter --no-default-features --features capi
+          cat > t.c <<'C'
+          #include <math.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <time.h>
+          #include "dsp.h"
+          int main(void) {
+              float amounts[] = {0, 0.7f, 1};
+              for (int m = 0; m < 3; m++) {
+                  Dsp *d = dsp_create("models/DeepFilterNet3_onnx.tar.gz");
+                  double in = 0, out = 0; srand(1); clock_t start = clock();
+                  for (int f = 0; f < 1000; f++) {
+                      int16_t p[FRAME];
+                      for (int i = 0; i < FRAME; i++) p[i] = rand() % 2001 - 1000;
+                      if (f > 200) for (int i = 0; i < FRAME; i++) in += (double)p[i] * p[i];
+                      dsp_process(d, p, amounts[m], 0, 0);
+                      if (f > 200) for (int i = 0; i < FRAME; i++) out += (double)p[i] * p[i];
+                  }
+                  printf("intensidad %.1f: ruido %.1f dB, %.2f s para 10 s de audio\n", amounts[m],
+                         10 * log10(out / in + 1e-12), (double)(clock() - start) / CLOCKS_PER_SEC);
+                  dsp_destroy(d);
+              }
+              return 0;
+          }
+          C
+          gcc -O2 -I"$app" t.c "$app/dsp.c" -Ltarget/release -ldf -lm -o t
+          LD_LIBRARY_PATH=target/release ./t
