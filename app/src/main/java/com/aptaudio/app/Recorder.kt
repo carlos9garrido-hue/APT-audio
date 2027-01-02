@@ -24,7 +24,8 @@ class Recorder(
     private val onFinished: (String?) -> Unit
 ) {
     @Volatile var denoise = true
-    @Volatile var amount = 0.7f
+    @Volatile var amount = 0.4f
+    @Volatile var keepOriginal = false
     @Volatile var boost = true
     @Volatile var studio = true
     @Volatile private var running = false
@@ -53,6 +54,43 @@ class Recorder(
         return file.path
     }
 
+    private fun create(name: String): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.Audio.Media.DISPLAY_NAME, name)
+            put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/APT Audio")
+            put(MediaStore.Audio.Media.IS_PENDING, 1)
+        }
+        return context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+            ?: error("No se pudo crear el archivo")
+    }
+
+    private fun publish(uri: Uri) {
+        val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+        context.contentResolver.update(uri, done, null, null)
+    }
+
+    /** Segundo MP3 sin ningún filtro, para comparar. */
+    private inner class Original(stamp: String) {
+        private val uri = create("APT $stamp original.mp3")
+        private val file = context.contentResolver.openOutputStream(uri)!!
+        private val handle = Engine.create("")
+        private val out = ByteArray(8192)
+        private val level = FloatArray(1)
+
+        fun write(pcm: ShortArray) {
+            val n = Engine.encode(handle, pcm.copyOf(), -1f, false, false, out, level)
+            if (n > 0) file.write(out, 0, n)
+        }
+
+        fun close() {
+            file.write(out, 0, maxOf(Engine.flush(handle, out), 0))
+            file.close()
+            Engine.destroy(handle)
+            publish(uri)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun record() {
         var mic: AudioRecord? = null
@@ -72,14 +110,7 @@ class Recorder(
             check(mic.state == AudioRecord.STATE_INITIALIZED) { "No se pudo abrir el micrófono" }
 
             val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.US).format(Date())
-            val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, "APT $stamp.mp3")
-                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
-                put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/APT Audio")
-                put(MediaStore.Audio.Media.IS_PENDING, 1)
-            }
-            uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-                ?: error("No se pudo crear el archivo")
+            uri = create("APT $stamp.mp3")
 
             // Un hilo solo captura y otro procesa: así no se pierde audio
             // si la IA tarda más en un teléfono lento.
@@ -113,9 +144,11 @@ class Recorder(
                 val level = FloatArray(1)
                 resolver.openOutputStream(uri)!!.use { file ->
                     var count = 0
+                    val copy = if (keepOriginal) Original(stamp) else null
                     while (true) {
                         val pcm = queue.take()
                         if (pcm === end) break
+                        copy?.write(pcm) // antes de que el filtro modifique el bloque
                         val bytes = Engine.encode(
                             handle, pcm, if (denoise) amount else 0f, boost, studio, out, level
                         )
@@ -124,6 +157,7 @@ class Recorder(
                         if (++count % 5 == 0) onLevel(level[0])
                     }
                     file.write(out, 0, maxOf(Engine.flush(handle, out), 0))
+                    copy?.close()
                 }
                 error = micError
             } finally {
@@ -136,10 +170,7 @@ class Recorder(
             mic?.release()
             if (handle != 0L) Engine.destroy(handle)
             // Se conserva lo grabado aunque haya fallado a la mitad.
-            uri?.let {
-                val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
-                resolver.update(it, done, null, null)
-            }
+            uri?.let { publish(it) }
             onFinished(error)
         }
     }

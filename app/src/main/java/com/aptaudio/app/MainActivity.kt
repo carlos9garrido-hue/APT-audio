@@ -68,11 +68,11 @@ class MainActivity : Activity() {
 
         val settings = card()
         settings.addView(option("Limpiar ruido con IA") { recorder.denoise = it })
-        val strength = label("Intensidad de limpieza: 70 %", 13f, GREY)
+        val strength = label("Intensidad de limpieza: 40 %", 13f, GREY)
         settings.addView(strength)
         settings.addView(SeekBar(this).apply {
             max = 100
-            progress = 70
+            progress = 40
             paint()
             onChange { value, _ ->
                 recorder.amount = value / 100f
@@ -81,6 +81,8 @@ class MainActivity : Activity() {
         })
         settings.addView(option("Subir voz baja") { recorder.boost = it })
         settings.addView(option("Sonido de estudio") { recorder.studio = it })
+        settings.addView(option("Guardar también el original") { recorder.keepOriginal = it }
+            .apply { isChecked = false })
         content.addView(settings)
 
         content.addView(label("Mis grabaciones", 18f).apply { setPadding(0, dp(24), 0, dp(4)) })

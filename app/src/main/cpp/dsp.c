@@ -12,7 +12,8 @@ typedef struct { float b0, b1, b2, a1, a2, z1, z2; } Biquad;
 
 struct Dsp {
     DFState *df;
-    Biquad highpass, warmth, presence, air;
+    Biquad highpass, mud, warmth, presence, air;
+    float env;      /* nivel que sigue el compresor */
     float gain;     /* ganancia automática */
     float limiter;  /* reducción actual del limitador */
 };
@@ -50,8 +51,9 @@ static Biquad highshelf(float hz, float db) {
 
 Dsp *dsp_create(const char *model) {
     Dsp *d = calloc(1, sizeof(Dsp));
-    d->df = df_create(model, 100.0f);
+    d->df = model[0] ? df_create(model, 100.0f) : NULL;
     d->highpass = highpass(80);
+    d->mud = peak(350, -2.0f, 1.0f);
     d->warmth = peak(180, 1.5f, 0.9f);
     d->presence = peak(3500, 1.0f, 0.9f);
     d->air = highshelf(9000, 1.0f);
@@ -61,16 +63,21 @@ Dsp *dsp_create(const char *model) {
 }
 
 void dsp_destroy(Dsp *d) {
-    df_free(d->df);
+    if (d->df) df_free(d->df);
     free(d);
 }
 
 float dsp_process(Dsp *d, int16_t *pcm, float amount, int boost, int studio) {
+    if (amount < 0) { /* sin procesar: solo medir */
+        float peak = 0;
+        for (int i = 0; i < FRAME; i++) peak = fmaxf(peak, fabsf(pcm[i] / 32768.0f));
+        return peak;
+    }
     float in[FRAME], clean[FRAME];
     for (int i = 0; i < FRAME; i++) in[i] = run(&d->highpass, pcm[i] / 32768.0f);
 
-    /* Intensidad: límite de atenuación de 6 a 40 dB; al 100 % no hay límite. */
-    df_set_atten_lim(d->df, amount >= 0.995f ? 100.0f : 6.0f + 34.0f * amount);
+    /* Intensidad: límite de atenuación de 6 a 30 dB. Sin límite suena robótico. */
+    df_set_atten_lim(d->df, 6.0f + 24.0f * amount);
     /* Devuelve la relación voz/ruido estimada, que sirve para detectar voz. */
     float snr = df_process_frame(d->df, in, clean);
 
@@ -78,7 +85,7 @@ float dsp_process(Dsp *d, int16_t *pcm, float amount, int boost, int studio) {
     float x[FRAME];
     for (int i = 0; i < FRAME; i++) {
         float s = amount > 0 ? clean[i] : in[i];
-        if (studio) s = run(&d->air, run(&d->presence, run(&d->warmth, s)));
+        if (studio) s = run(&d->air, run(&d->presence, run(&d->warmth, run(&d->mud, s))));
         x[i] = s;
         energy += s * s;
     }
@@ -92,12 +99,19 @@ float dsp_process(Dsp *d, int16_t *pcm, float amount, int boost, int studio) {
         float want = TARGET_RMS / rms;
         if (want > MAX_GAIN) want = MAX_GAIN;
         if (want < 1) want = 1;
-        d->gain += (want - d->gain) * (want < d->gain ? 0.2f : 0.04f);
+        d->gain += (want - d->gain) * (want < d->gain ? 0.08f : 0.02f);
     }
 
     float top = 0;
     for (int i = 0; i < FRAME; i++) {
         float s = x[i] * (start + (d->gain - start) * i / FRAME);
+        if (studio) {
+            /* compresor suave 2.5:1 sobre -20 dBFS, con 2 dB de compensación */
+            float a = fabsf(s);
+            d->env += (a - d->env) * (a > d->env ? 0.004f : 0.00015f);
+            if (d->env > 0.1f) s *= powf(d->env / 0.1f, -0.6f);
+            s *= 1.26f;
+        }
         /* limitador: baja al instante y se recupera poco a poco */
         d->limiter += (1 - d->limiter) * 0.0002f;
         if (fabsf(s) * d->limiter > CEILING) d->limiter = CEILING / fabsf(s);
