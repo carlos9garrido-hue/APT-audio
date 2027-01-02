@@ -1,7 +1,7 @@
 name: Crear APK
 on:
   push:
-    branches: [main]
+    branches: [main, "prueba/**"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,9 +17,38 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
+      - name: Descargar DeepFilterNet
+        run: |
+          git clone --depth 1 --branch v0.5.6 https://github.com/Rikorose/DeepFilterNet "$RUNNER_TEMP/dfn"
+          mkdir -p app/src/main/assets
+          cp "$RUNNER_TEMP/dfn/models/DeepFilterNet3_onnx.tar.gz" app/src/main/assets/dfn3.bin
+      - uses: actions/cache@v4
+        id: libdf
+        with:
+          path: app/src/main/jniLibs
+          key: libdf-v0.5.6-1
+      - name: Compilar la IA (DeepFilterNet)
+        if: steps.libdf.outputs.cache-hit != 'true'
+        env:
+          RUSTUP_TOOLCHAIN: "1.78.0"
+          RUSTFLAGS: "-C link-arg=-Wl,-soname,libdf.so -C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          rustup toolchain install 1.78.0 --profile minimal
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          cargo install cargo-ndk --version 3.5.4 --locked
+          out="$PWD/app/src/main/jniLibs"
+          cd "$RUNNER_TEMP/dfn"
+          sed -i 's/^name = "df"$/name = "df"\ncrate-type = ["cdylib"]/' libDF/Cargo.toml
+          sed -i 's/^capi = .*/capi = ["tract", "dep:ndarray"]/' libDF/Cargo.toml
+          cargo ndk -t arm64-v8a -t armeabi-v7a --platform 29 -o "$out" build --release -p deep_filter --no-default-features --features capi
       - run: gradle assembleDebug --no-daemon
       - run: cp app/build/outputs/apk/debug/app-debug.apk APT-audio.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APT-audio
+          path: APT-audio.apk
       - name: Publicar descarga
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v0.1.${{ github.run_number }}" APT-audio.apk --target "$GITHUB_SHA" --title "APT Audio 0.1.${{ github.run_number }}" --notes "Descargue APT-audio.apk en su teléfono Android."

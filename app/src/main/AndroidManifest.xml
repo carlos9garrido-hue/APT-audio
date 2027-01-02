@@ -4,7 +4,7 @@
     <application
         android:label="APT Audio"
         android:icon="@drawable/icon"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Tema">
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -4,7 +4,7 @@ package com.aptaudio.app
 object Engine {
     init { System.loadLibrary("aptaudio") }
 
-    external fun create(): Long
+    external fun create(model: String): Long
     external fun encode(
         handle: Long, pcm: ShortArray, amount: Float, boost: Boolean,
         studio: Boolean, out: ByteArray, level: FloatArray

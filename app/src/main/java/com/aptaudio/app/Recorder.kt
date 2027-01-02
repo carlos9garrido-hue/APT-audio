@@ -8,9 +8,11 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.net.Uri
 import android.provider.MediaStore
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
 
 private const val RATE = 48000
 private const val FRAME = 480
@@ -22,7 +24,7 @@ class Recorder(
     private val onFinished: (String?) -> Unit
 ) {
     @Volatile var denoise = true
-    @Volatile var amount = 0.6f
+    @Volatile var amount = 0.7f
     @Volatile var boost = true
     @Volatile var studio = true
     @Volatile private var running = false
@@ -30,13 +32,25 @@ class Recorder(
 
     fun start() {
         running = true
-        thread = Thread { record() }.also { it.start() }
+        Thread { record() }.start()
     }
 
+    /** No bloquea: al terminar de procesar se llama a onFinished. */
     fun stop() {
         running = false
-        thread?.join(2000)
-        thread = null
+    }
+
+    /** La IA se lee desde un archivo: se copia desde la app la primera vez. */
+    private fun model(): String {
+        val file = File(context.filesDir, "dfn3.tar.gz")
+        if (!file.exists()) {
+            val temp = File(context.filesDir, "dfn3.tmp")
+            context.assets.open("dfn3.bin").use { input ->
+                temp.outputStream().use { input.copyTo(it) }
+            }
+            check(temp.renameTo(file)) { "No se pudo preparar la IA" }
+        }
+        return file.path
     }
 
     @SuppressLint("MissingPermission")
@@ -67,26 +81,54 @@ class Recorder(
             uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("No se pudo crear el archivo")
 
-            handle = Engine.create()
-            val pcm = ShortArray(FRAME)
-            val out = ByteArray(8192)
-            val level = FloatArray(1)
-            resolver.openOutputStream(uri)!!.use { file ->
-                mic.startRecording()
-                var count = 0
+            // Un hilo solo captura y otro procesa: así no se pierde audio
+            // si la IA tarda más en un teléfono lento.
+            val queue = LinkedBlockingQueue<ShortArray>()
+            val end = ShortArray(0)
+            var micError: String? = null
+            mic.startRecording()
+            val capture = Thread {
                 while (running) {
+                    val pcm = ShortArray(FRAME)
                     var got = 0
                     while (got < FRAME) {
                         val n = mic.read(pcm, got, FRAME - got)
-                        check(n > 0) { "Se interrumpió el micrófono" }
+                        if (n <= 0) break
                         got += n
                     }
-                    val bytes = Engine.encode(handle, pcm, if (denoise) amount else 0f, boost, studio, out, level)
-                    check(bytes >= 0) { "Falló la codificación MP3" }
-                    file.write(out, 0, bytes)
-                    if (++count % 5 == 0) onLevel(level[0])
+                    if (got < FRAME) {
+                        micError = "Se interrumpió el micrófono"
+                        running = false
+                    } else {
+                        queue.put(pcm)
+                    }
                 }
-                file.write(out, 0, maxOf(Engine.flush(handle, out), 0))
+                queue.put(end)
+            }
+            capture.start()
+
+            try {
+                handle = Engine.create(model())
+                val out = ByteArray(8192)
+                val level = FloatArray(1)
+                resolver.openOutputStream(uri)!!.use { file ->
+                    var count = 0
+                    while (true) {
+                        val pcm = queue.take()
+                        if (pcm === end) break
+                        val bytes = Engine.encode(
+                            handle, pcm, if (denoise) amount else 0f, boost, studio, out, level
+                        )
+                        check(bytes >= 0) { "Falló la codificación MP3" }
+                        file.write(out, 0, bytes)
+                        if (++count % 5 == 0) onLevel(level[0])
+                    }
+                    file.write(out, 0, maxOf(Engine.flush(handle, out), 0))
+                }
+                error = micError
+            } finally {
+                running = false
+                capture.join()
             }
         } catch (e: Exception) {
             error = e.message ?: "Error al grabar"

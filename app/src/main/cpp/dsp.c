@@ -1,7 +1,7 @@
 #include "dsp.h"
 #include <math.h>
 #include <stdlib.h>
-#include "rnnoise.h"
+#include "deep_filter.h"
 
 #define RATE 48000.0f
 #define TARGET_RMS 0.125f   /* -18 dBFS */
@@ -11,9 +11,8 @@
 typedef struct { float b0, b1, b2, a1, a2, z1, z2; } Biquad;
 
 struct Dsp {
-    DenoiseState *rn;
+    DFState *df;
     Biquad highpass, warmth, presence, air;
-    float dry[FRAME]; /* bloque anterior: RNNoise entrega con 10 ms de retraso */
     float gain;     /* ganancia automática */
     float limiter;  /* reducción actual del limitador */
 };
@@ -49,9 +48,9 @@ static Biquad highshelf(float hz, float db) {
                 2 * ((a - 1) - (a + 1) * c), (a + 1) - (a - 1) * c - r);
 }
 
-Dsp *dsp_create(void) {
+Dsp *dsp_create(const char *model) {
     Dsp *d = calloc(1, sizeof(Dsp));
-    d->rn = rnnoise_create(NULL);
+    d->df = df_create(model, 100.0f);
     d->highpass = highpass(80);
     d->warmth = peak(180, 1.5f, 0.9f);
     d->presence = peak(3500, 1.0f, 0.9f);
@@ -62,23 +61,23 @@ Dsp *dsp_create(void) {
 }
 
 void dsp_destroy(Dsp *d) {
-    rnnoise_destroy(d->rn);
+    df_free(d->df);
     free(d);
 }
 
 float dsp_process(Dsp *d, int16_t *pcm, float amount, int boost, int studio) {
     float in[FRAME], clean[FRAME];
-    for (int i = 0; i < FRAME; i++) in[i] = run(&d->highpass, pcm[i]);
+    for (int i = 0; i < FRAME; i++) in[i] = run(&d->highpass, pcm[i] / 32768.0f);
 
-    /* RNNoise trabaja en escala de 16 bits y también detecta si hay voz. */
-    float voice = rnnoise_process_frame(d->rn, clean, in);
+    /* Intensidad: límite de atenuación de 6 a 40 dB; al 100 % no hay límite. */
+    df_set_atten_lim(d->df, amount >= 0.995f ? 100.0f : 6.0f + 34.0f * amount);
+    /* Devuelve la relación voz/ruido estimada, que sirve para detectar voz. */
+    float snr = df_process_frame(d->df, in, clean);
 
     float energy = 0;
     float x[FRAME];
     for (int i = 0; i < FRAME; i++) {
-        /* mezcla la voz original con la limpia para evitar el tono metálico */
-        float s = (d->dry[i] + (clean[i] - d->dry[i]) * amount) / 32768.0f;
-        d->dry[i] = in[i];
+        float s = amount > 0 ? clean[i] : in[i];
         if (studio) s = run(&d->air, run(&d->presence, run(&d->warmth, s)));
         x[i] = s;
         energy += s * s;
@@ -89,7 +88,7 @@ float dsp_process(Dsp *d, int16_t *pcm, float amount, int boost, int studio) {
     float start = d->gain;
     if (!boost) {
         d->gain = 1;
-    } else if (voice > 0.6f && rms > 0.001f) {
+    } else if (snr > 0.0f && rms > 0.001f) {
         float want = TARGET_RMS / rms;
         if (want > MAX_GAIN) want = MAX_GAIN;
         if (want < 1) want = 1;

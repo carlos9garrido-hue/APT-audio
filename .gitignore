@@ -3,3 +3,5 @@ build/
 .cxx/
 local.properties
 *.apk
+app/src/main/jniLibs/
+app/src/main/assets/dfn3.bin

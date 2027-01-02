@@ -9,9 +9,11 @@ typedef struct { Dsp *dsp; lame_t mp3; } Engine;
 
 #define JNI(ret, name) JNIEXPORT ret JNICALL Java_com_aptaudio_app_Engine_##name
 
-JNI(jlong, create)(JNIEnv *env, jobject self) {
+JNI(jlong, create)(JNIEnv *env, jobject self, jstring model) {
     Engine *e = calloc(1, sizeof(Engine));
-    e->dsp = dsp_create();
+    const char *path = (*env)->GetStringUTFChars(env, model, NULL);
+    e->dsp = dsp_create(path);
+    (*env)->ReleaseStringUTFChars(env, model, path);
     e->mp3 = lame_init();
     lame_set_in_samplerate(e->mp3, 48000);
     lame_set_out_samplerate(e->mp3, 48000);

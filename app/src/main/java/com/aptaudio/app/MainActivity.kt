@@ -5,7 +5,7 @@ import android.app.Activity
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.MediaPlayer
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -16,11 +16,12 @@ import android.widget.*
 
 class MainActivity : Activity() {
     private lateinit var recorder: Recorder
-    private lateinit var button: Button
+    private lateinit var player: Player
+    private lateinit var button: ImageButton
+    private lateinit var status: TextView
     private lateinit var meter: ProgressBar
     private lateinit var clock: Chronometer
     private lateinit var list: LinearLayout
-    private var player: MediaPlayer? = null
     private var recording = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,61 +31,86 @@ class MainActivity : Activity() {
             onLevel = { level -> runOnUiThread { meter.progress = (level * 100).toInt() } },
             onFinished = { error -> runOnUiThread { finished(error) } }
         )
+        player = Player(this, ::share)
 
-        val pad = (20 * resources.displayMetrics.density).toInt()
-        val root = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
         }
-        root.addView(TextView(this).apply {
-            text = "APT Audio"
-            textSize = 28f
+        content.addView(label("APT Audio", 26f).apply {
             gravity = Gravity.CENTER
+            letterSpacing = 0.05f
         })
-        clock = Chronometer(this).apply { textSize = 40f; gravity = Gravity.CENTER }
-        root.addView(clock)
-        meter = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-        root.addView(meter)
-        button = Button(this).apply {
-            text = "Grabar"
-            textSize = 22f
+        clock = Chronometer(this).apply {
+            textSize = 52f
+            setTextColor(WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(20), 0, dp(8))
+        }
+        content.addView(clock)
+        meter = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            progressTintList = ColorStateList.valueOf(WHITE)
+        }
+        content.addView(meter)
+
+        button = circle(R.drawable.ic_mic, WHITE, "Grabar", 24).apply {
             setOnClickListener { if (recording) stopRecording() else startRecording() }
         }
-        root.addView(button)
-        root.addView(option("Limpiar ruido con IA") { recorder.denoise = it })
-        val strength = TextView(this).apply { text = "Intensidad de limpieza: 60 %" }
-        root.addView(strength)
-        root.addView(SeekBar(this).apply {
-            max = 100
-            progress = 60
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                    recorder.amount = value / 100f
-                    strength.text = "Intensidad de limpieza: $value %"
-                }
-                override fun onStartTrackingTouch(bar: SeekBar) {}
-                override fun onStopTrackingTouch(bar: SeekBar) {}
-            })
+        content.addView(button, LinearLayout.LayoutParams(dp(96), dp(96)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(16)
         })
-        root.addView(option("Subir voz baja") { recorder.boost = it })
-        root.addView(option("Sonido de estudio") { recorder.studio = it })
-        root.addView(TextView(this).apply {
-            text = "Grabaciones (mantenga presionada una para compartir)"
-            setPadding(0, pad, 0, 0)
-        })
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(list)
+        status = label("Toque para grabar", 14f, GREY).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(20))
+        }
+        content.addView(status)
 
-        setContentView(ScrollView(this).apply {
-            fitsSystemWindows = true
-            addView(root)
+        val settings = card()
+        settings.addView(option("Limpiar ruido con IA") { recorder.denoise = it })
+        val strength = label("Intensidad de limpieza: 70 %", 13f, GREY)
+        settings.addView(strength)
+        settings.addView(SeekBar(this).apply {
+            max = 100
+            progress = 70
+            paint()
+            onChange { value, _ ->
+                recorder.amount = value / 100f
+                strength.text = "Intensidad de limpieza: $value %"
+            }
         })
+        settings.addView(option("Subir voz baja") { recorder.boost = it })
+        settings.addView(option("Sonido de estudio") { recorder.studio = it })
+        content.addView(settings)
+
+        content.addView(label("Mis grabaciones", 18f).apply { setPadding(0, dp(24), 0, dp(4)) })
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(list)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(PURPLE)
+            fitsSystemWindows = true
+        }
+        root.addView(
+            ScrollView(this).apply { addView(content) },
+            LinearLayout.LayoutParams(-1, 0, 1f)
+        )
+        root.addView(player.view, LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(12), dp(4), dp(12), dp(12))
+        })
+        setContentView(root)
         refresh()
     }
 
-    private fun option(label: String, change: (Boolean) -> Unit) = Switch(this).apply {
-        text = label
+    private fun option(text: String, change: (Boolean) -> Unit) = Switch(this).apply {
+        this.text = text
+        textSize = 16f
+        setTextColor(WHITE)
         isChecked = true
+        thumbTintList = ColorStateList.valueOf(WHITE)
+        trackTintList = ColorStateList.valueOf(GREY)
+        setPadding(0, dp(8), 0, dp(8))
         setOnCheckedChangeListener { _, on -> change(on) }
     }
 
@@ -93,9 +119,11 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             return
         }
-        stopPlayback()
+        player.release()
         recording = true
-        button.text = "Detener"
+        button.setImageResource(R.drawable.ic_stop)
+        button.contentDescription = "Detener"
+        status.text = "Grabando…"
         clock.base = SystemClock.elapsedRealtime()
         clock.start()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -104,13 +132,19 @@ class MainActivity : Activity() {
 
     private fun stopRecording() {
         button.isEnabled = false
+        button.alpha = 0.5f
+        status.text = "Guardando…"
+        clock.stop()
         recorder.stop()
     }
 
     private fun finished(error: String?) {
         recording = false
-        button.text = "Grabar"
+        button.setImageResource(R.drawable.ic_mic)
+        button.contentDescription = "Grabar"
         button.isEnabled = true
+        button.alpha = 1f
+        status.text = "Toque para grabar"
         clock.stop()
         meter.progress = 0
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -128,35 +162,31 @@ class MainActivity : Activity() {
         val audio = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         contentResolver.query(
             audio,
-            arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME),
+            arrayOf(
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.DISPLAY_NAME,
+                MediaStore.Audio.Media.DURATION
+            ),
             "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?",
             arrayOf("Music/APT Audio%"),
             "${MediaStore.Audio.Media.DATE_ADDED} DESC"
         )?.use { c ->
             while (c.moveToNext()) {
                 val uri = ContentUris.withAppendedId(audio, c.getLong(0))
-                list.addView(Button(this).apply {
-                    text = c.getString(1)
-                    isAllCaps = false
-                    setOnClickListener { play(uri) }
-                    setOnLongClickListener { share(uri); true }
-                })
+                val name = c.getString(1).removeSuffix(".mp3")
+                val length = c.getInt(2)
+                val item = card().apply {
+                    addView(label(name, 16f))
+                    addView(label(if (length > 0) "MP3 · ${time(length)}" else "MP3", 13f, GREY))
+                    setOnClickListener {
+                        if (recording) toast("Detenga la grabación para escuchar")
+                        else player.open(uri, name)
+                    }
+                }
+                list.addView(item, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
         }
-    }
-
-    private fun play(uri: Uri) {
-        if (recording) return
-        val wasPlaying = player?.isPlaying == true
-        stopPlayback()
-        if (wasPlaying) return // un segundo toque detiene
-        player = MediaPlayer.create(this, uri)?.apply { start() }
-        if (player == null) toast("No se pudo reproducir")
-    }
-
-    private fun stopPlayback() {
-        player?.release()
-        player = null
+        if (list.childCount == 0) list.addView(label("Todavía no hay grabaciones", 14f, GREY))
     }
 
     private fun share(uri: Uri) {
@@ -173,6 +203,11 @@ class MainActivity : Activity() {
         super.onStop()
         // Android corta el micrófono en segundo plano: se guarda lo grabado.
         if (recording) stopRecording()
-        stopPlayback()
+        player.pause()
+    }
+
+    override fun onDestroy() {
+        player.release()
+        super.onDestroy()
     }
 }
